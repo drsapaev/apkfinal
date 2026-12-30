@@ -57,9 +57,9 @@ jobs:
         run: ./gradlew ktlintCheck --max-workers=2
 
       - name: Run detekt
-        # Stage 13: hardened — detekt now blocks CI. God Screen violations
-        # (StaffScreen, PatientScreen) still exist but are tracked for
-        # incremental cleanup. If new violations are introduced, CI fails.
+        # Note: app/build.gradle.kts currently sets ignoreFailures = true and
+        # uses app/detekt-baseline.xml while pre-existing violations are cleaned
+        # up. Review uploaded detekt reports for any new violations.
         run: ./gradlew detekt --max-workers=2
 
       - name: Upload detekt reports

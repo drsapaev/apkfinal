@@ -108,35 +108,43 @@ class SessionRepository
                 return
             }
 
-            // Optimistic: show cached user immediately
             val cachedPhone = sessionManager.getPhone()
-            val cachedUser: UserEntity? =
-                cachedPhone?.let {
-                    kotlinx.coroutines.runBlocking { database.userDao().getUserByPhone(it) }
-                }
             val accessToken = sessionManager.getToken() ?: ""
             val refreshToken = sessionManager.getRefreshToken() ?: ""
-            _sessionState.value =
-                SessionState.Authenticated(
-                    user = cachedUser,
-                    accessToken = accessToken,
-                    refreshToken = refreshToken,
-                )
 
-            // Async verify — if the cached token is dead, downgrade to SessionExpired.
+            // Async restore + verify — avoid blocking Application.onCreate() with Room I/O.
             // Network errors do NOT log the user out (offline-first).
             scope.launch {
+                val cachedUser: UserEntity? =
+                    try {
+                        cachedPhone?.let { database.userDao().getUserByPhone(it) }
+                    } catch (e: Exception) {
+                        Timber.e(e, "Failed to load cached user during session restore")
+                        null
+                    }
+                if (_sessionState.value is SessionState.Loading) {
+                    _sessionState.value =
+                        SessionState.Authenticated(
+                            user = cachedUser,
+                            accessToken = accessToken,
+                            refreshToken = refreshToken,
+                        )
+                }
+
                 try {
                     val result = authRepository.verifyCurrentSession()
                     result
                         .onSuccess { userDto ->
                             val updated = database.userDao().getUserByPhone(userDto.phone)
-                            _sessionState.value =
-                                SessionState.Authenticated(
-                                    user = updated,
-                                    accessToken = sessionManager.getToken() ?: accessToken,
-                                    refreshToken = sessionManager.getRefreshToken() ?: refreshToken,
-                                )
+                            val current = _sessionState.value
+                            if (current is SessionState.Loading || current is SessionState.Authenticated) {
+                                _sessionState.value =
+                                    SessionState.Authenticated(
+                                        user = updated,
+                                        accessToken = sessionManager.getToken() ?: accessToken,
+                                        refreshToken = sessionManager.getRefreshToken() ?: refreshToken,
+                                    )
+                            }
                         }.onFailure { error ->
                             val isNetworkError = error is java.io.IOException
                             if (isNetworkError) {

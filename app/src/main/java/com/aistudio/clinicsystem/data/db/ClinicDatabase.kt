@@ -1,10 +1,7 @@
 package com.aistudio.clinicsystem.data.db
 
-import android.content.Context
 import androidx.room.*
-import com.aistudio.clinicsystem.utils.TokenManager
 import kotlinx.coroutines.flow.Flow
-import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Dao
 interface UserDao {
@@ -332,12 +329,10 @@ interface LabResultDao {
         DoctorEntity::class,
         LabResultEntity::class,
     ],
-    // Stage 6: bumped 8 → 9. Migration 8→9 adds lab_results table.
+    // TASK-7: bumped 10 → 11 (queue identity columns queueId/specialistId/day).
     version = 11,
-    // M1/E4.1: exportSchema is now true. Room will emit a JSON schema file
-    // to app/schemas/com.aistudio.clinicsystem.data.db.ClinicDatabase/8.json
-    // on every build. This file must be committed to git — it is the
-    // baseline used by MigrationTestHelper in E4.4 to write migration tests.
+    // Export JSON schemas to app/schemas/com.aistudio.clinicsystem.data.db.ClinicDatabase/<version>.json
+    // on KSP build; commit each version for MigrationTestHelper.
     exportSchema = true,
 )
 abstract class ClinicDatabase : RoomDatabase() {
@@ -356,67 +351,4 @@ abstract class ClinicDatabase : RoomDatabase() {
     abstract fun doctorDao(): DoctorDao // P-04: doctor directory DAO
 
     abstract fun labResultDao(): LabResultDao // Stage 6: lab results DAO
-
-    companion object {
-        @Volatile
-        private var instance: ClinicDatabase? = null
-
-        fun getDatabase(context: Context): ClinicDatabase =
-            instance ?: synchronized(this) {
-                try {
-                    System.loadLibrary("sqlcipher")
-                } catch (e: Throwable) {
-                    // BUILD-FIX: UnsatisfiedLinkError is an Error, not an
-                    // Exception — the old catch let the app crash on devices
-                    // where the native library is missing instead of
-                    // failing closed via the E1.6 passphrase guard below.
-                    timber.log.Timber.e(e, "Failed to load sqlcipher library")
-                }
-
-                // E1.6: if encrypted storage is unavailable, getOrCreateDatabaseKey
-                // returns null. We MUST refuse to open the database in that case —
-                // opening with an empty passphrase would silently store PHI unencrypted.
-                val passphrase =
-                    TokenManager.getOrCreateDatabaseKey(context)
-                        ?: throw IllegalStateException(
-                            "EncryptedSharedPreferences unavailable — refusing to open " +
-                                "SQLCipher database with null passphrase. " +
-                                "User must be prompted to re-authenticate.",
-                        )
-                val factory = SupportOpenHelperFactory(passphrase)
-                val built =
-                    Room
-                        .databaseBuilder(
-                            context.applicationContext,
-                            ClinicDatabase::class.java,
-                            "clinic_database",
-                        ).openHelperFactory(factory)
-                        // Stage 4.2 (PERF-9 fix): enable WAL (Write-Ahead Logging).
-                        // Without WAL, SQLite uses rollback journaling — readers block
-                        // writers and vice versa. With WAL, reads and writes can proceed
-                        // concurrently on different connections, which prevents UI
-                        // jank when SyncWorker writes in the background while the UI
-                        // is reading appointments.
-                        //
-                        // SQLCipher 4.5.4 supports WAL; verify with
-                        // `adb shell sqlite3 /data/data/.../databases/clinic_database
-                        //   "PRAGMA journal_mode;"` after first open — should print "wal".
-                        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                        // M1/E4.2: fallbackToDestructiveMigration() was removed.
-                        // Future schema changes MUST be accompanied by an explicit
-                        // Migration object (see Migrations.kt). If a migration is
-                        // missing, Room will throw IllegalStateException on upgrade
-                        // rather than silently wiping user data.
-                        //
-                        // Stage 3.1: also removed fallbackToDestructiveMigrationOnDowngrade
-                        // — for a medical app, even downgrade data loss is unacceptable.
-                        // On downgrade, Room will throw IllegalStateException; the user
-                        // must re-install the correct version.
-                        // M1/E4.3: register known migrations.
-                        .addMigrations(*Migrations.ALL)
-                        .build()
-                instance = built
-                built
-            }
-    }
 }

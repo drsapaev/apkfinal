@@ -1,9 +1,12 @@
 package com.aistudio.clinicsystem.di
 
 import android.content.Context
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.aistudio.clinicsystem.data.api.ApiService
 import com.aistudio.clinicsystem.data.api.MobileApiService
 import com.aistudio.clinicsystem.data.db.ClinicDatabase
+import com.aistudio.clinicsystem.data.db.Migrations
 import com.aistudio.clinicsystem.data.db.SyncLogDao
 import com.aistudio.clinicsystem.data.realtime.RealtimeManager
 import com.aistudio.clinicsystem.data.repository.AuthRepository
@@ -18,6 +21,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import timber.log.Timber
 import javax.inject.Singleton
 
 /**
@@ -47,7 +52,35 @@ object AppModule {
     @Singleton
     fun provideClinicDatabase(
         @ApplicationContext context: Context,
-    ): ClinicDatabase = ClinicDatabase.getDatabase(context)
+    ): ClinicDatabase {
+        try {
+            System.loadLibrary("sqlcipher")
+        } catch (e: Throwable) {
+            // UnsatisfiedLinkError is an Error, not an Exception — fail closed
+            // via the passphrase guard below if encrypted storage is unavailable.
+            Timber.e(e, "Failed to load sqlcipher library")
+        }
+
+        // E1.6: refuse to open the database with a null passphrase so PHI is
+        // never silently stored unencrypted.
+        val passphrase =
+            TokenManager.getOrCreateDatabaseKey(context)
+                ?: throw IllegalStateException(
+                    "EncryptedSharedPreferences unavailable — refusing to open " +
+                        "SQLCipher database with null passphrase. " +
+                        "User must be prompted to re-authenticate.",
+                )
+        val factory = SupportOpenHelperFactory(passphrase)
+        return Room
+            .databaseBuilder(
+                context.applicationContext,
+                ClinicDatabase::class.java,
+                "clinic_database",
+            ).openHelperFactory(factory)
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .addMigrations(*Migrations.ALL)
+            .build()
+    }
 
     @Provides
     fun provideSyncLogDao(db: ClinicDatabase): SyncLogDao = db.syncLogDao()

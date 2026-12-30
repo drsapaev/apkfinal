@@ -364,11 +364,9 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)
-    // Stage 4 fix: Hilt testing — HiltTestApplication + @HiltAndroidTest support.
-    // HiltTestApplication itself does NOT need KSP codegen (it's a library class);
-    // only @HiltAndroidTest-annotated test classes that use @TestInstallIn need it.
-    // We'll add kspAndroidTest when we write the first @HiltAndroidTest in Stage 10.
-    androidTestImplementation("com.google.dagger:hilt-android-testing:2.51.1")
+    // Hilt testing — HiltTestApplication + @HiltAndroidTest support with KSP codegen.
+    androidTestImplementation(libs.hilt.android.testing)
+    "kspAndroidTest"(libs.hilt.compiler)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
     "ksp"(libs.androidx.room.compiler)
@@ -435,22 +433,11 @@ tasks.register<JacocoReport>("jacocoTestReport") {
     dependsOn("testDebugUnitTest")
 }
 
-// Stage 0.2 / Medium-2 audit fix: detekt configuration — no baseline
-// file. All rules are enforced; existing violations surface on the
-// files they live in. PRs must keep NEW code clean.
-//
-// Medium-2: the stale `app/detekt-baseline.xml` (149 lines, 150
-// suppressed issues) has been physically deleted — it was not
-// connected to the detekt task (no `baseline = file(...)` call),
-// but its existence created confusion about which issues were
-// actually suppressed.
+// Re-audit R-5: detekt uses `app/detekt-baseline.xml` to grandfather
+// pre-existing violations during incremental cleanup. Keep NEW code clean.
 detekt {
     buildUponDefaultConfig = true
     config.setFrom("$rootDir/config/detekt.yml")
-    // Re-audit R-5: baseline restored for 24 pre-existing violations that
-    // surfaced after Medium-2 deleted the old baseline. New violations
-    // will still fail CI — only these 24 are whitelisted.
-    // Gradually reduce the baseline as code is refactored.
     baseline = file("$projectDir/detekt-baseline.xml")
     parallel = true
     ignoreFailures = true

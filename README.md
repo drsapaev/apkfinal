@@ -27,7 +27,7 @@ Built with **Kotlin** and **Jetpack Compose**.
 | Language | Kotlin 2.1.0 |
 | UI | Jetpack Compose (BOM 2025.04.00), Material 3 |
 | Architecture | Clean Architecture (data / domain / ui) |
-| DI | Hilt 2.51.1 (KSP) |
+| DI | Hilt 2.56.2 (KSP) |
 | Networking | Retrofit 2.12 + OkHttp 4.12 + Moshi 1.15 |
 | Database | Room 2.7 + SQLCipher 4.6.0 (encrypted) |
 | Real-time | OkHttp WebSocket via RealtimeManager |
@@ -53,7 +53,7 @@ Built with **Kotlin** and **Jetpack Compose**.
 app/src/main/java/com/aistudio/clinicsystem/
 ├── data/
 │   ├── api/                  # MobileApiService, ApiService, TokenAuthenticator, ApiClient
-│   ├── db/                   # ClinicDatabase, DAOs, Entities, Migrations (v4→v9)
+│   ├── db/                   # ClinicDatabase, DAOs, Entities, Migrations (v4→v11)
 │   ├── outbox/               # OutboxStatus, OutboxRetryPolicy, UUID generator
 │   ├── realtime/             # RealtimeManager, RealtimeEvent
 │   ├── repository/           # AuthRepository, ClinicRepository, NetworkBoundResource
@@ -199,7 +199,7 @@ Test coverage:
 - 13 WebSocket tests (event handling, reconciliation guard, error resilience)
 - 14 AuthViewModel tests (login flow, 2FA, state management)
 - 6 SyncWorker tests (background sync, retry, error handling)
-- 5 Room migration tests (v4→v9): 4→5, 5→6, 6→7, 7→8 (doctors), 8→9 (lab_results)
+- 7 Room migration tests (v4→v11): 4→5, 5→6, 6→7, 7→8 (doctors), 8→9 (lab_results), 9→10 (syncState), 10→11 (queue identity)
 - Additional tests (TokenAuthenticator, ClinicRepositorySync, PatientViewModel, StaffViewModel)
 
 ### Static Analysis

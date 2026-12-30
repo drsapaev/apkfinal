@@ -42,13 +42,29 @@ class ApiClient
         /** Dynamic token provider — reads from SessionRepository (SSOT). */
         val tokenProvider: () -> String? = { sessionRepository.accessToken }
 
-        /** The TokenAuthenticator — calls sessionRepository.invalidate() on refresh failure. */
+        /** Shared OkHttpClient for token refresh — no AuthInterceptor or TokenAuthenticator, pinned in release. */
+        val refreshOkHttpClient: OkHttpClient by lazy {
+            OkHttpClient
+                .Builder()
+                .apply {
+                    CertificatePinningConfig.buildPinner()?.let { pinner ->
+                        certificatePinner(pinner)
+                    }
+                }.connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
+        }
+
+        /** The TokenAuthenticator — rotates via sessionRepository so RealtimeManager observes updates. */
         val tokenAuthenticator: TokenAuthenticator =
             TokenAuthenticator(
                 sessionManager = sessionManager,
                 moshi = moshi,
                 baseUrlProvider = ::getBaseUrl,
                 onSessionInvalidated = { sessionRepository.invalidate() },
+                refreshClient = refreshOkHttpClient,
+                onTokensRefreshed = { access, refresh -> sessionRepository.onTokensRefreshed(access, refresh) },
             )
 
         private val authInterceptor = AuthInterceptor(tokenProvider)
@@ -154,13 +170,7 @@ object ApiModule {
     @Provides
     @Singleton
     @Named("refresh")
-    fun provideRefreshOkHttpClient(): OkHttpClient =
-        OkHttpClient
-            .Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
+    fun provideRefreshOkHttpClient(apiClient: ApiClient): OkHttpClient = apiClient.refreshOkHttpClient
 
     @Provides
     @Singleton

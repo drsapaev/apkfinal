@@ -5,12 +5,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.Authenticator
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import timber.log.Timber
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * TokenAuthenticator — OkHttp [Authenticator] that transparently refreshes
@@ -26,8 +28,8 @@ import java.io.IOException
  *  3. We acquire [refreshMutex] to coalesce concurrent refresh attempts:
  *     if another thread already refreshed the token while we were waiting,
  *     we skip the refresh and just retry with the new token.
- *  4. If refresh succeeds → save new tokens, retry original request with
- *     the new access token.
+ *  4. If refresh succeeds → save new tokens via [onTokensRefreshed], retry
+ *     original request with the new access token.
  *  5. If refresh fails (401 on the refresh endpoint, network error, etc.) →
  *     clear the session and return null (OkHttp gives up; the calling
  *     repository will surface the 401 to the user, who will be routed to
@@ -50,6 +52,12 @@ class TokenAuthenticator(
     private val baseUrlProvider: () -> String,
     /** Called when refresh fails — typically routes user to login. */
     private val onSessionInvalidated: () -> Unit = {},
+    /** Shared OkHttpClient without auth/authenticator (pinned in release builds). */
+    private val refreshClient: OkHttpClient = defaultRefreshClient(),
+    /** Called when refresh succeeds so SessionRepository updates observers (e.g. RealtimeManager). */
+    private val onTokensRefreshed: (accessToken: String, refreshToken: String) -> Unit = { access, refresh ->
+        sessionManager.setTokens(accessToken = access, refreshToken = refresh)
+    },
 ) : Authenticator {
     private val refreshMutex = Mutex()
 
@@ -106,11 +114,8 @@ class TokenAuthenticator(
                         return@withLock null
                     }
 
-                // Persist the new tokens
-                sessionManager.setTokens(
-                    accessToken = newTokens.accessToken,
-                    refreshToken = newTokens.refreshToken,
-                )
+                // Persist the new tokens and notify SessionRepository observers
+                onTokensRefreshed(newTokens.accessToken, newTokens.refreshToken)
                 Timber.d("authenticate: refresh succeeded, retrying original request")
 
                 response.request
@@ -122,8 +127,9 @@ class TokenAuthenticator(
     }
 
     /**
-     * Performs a synchronous POST to /api/v1/authentication/refresh using a
-     * minimal, no-auth Retrofit instance (so we don't recurse into ourselves).
+     * Performs a synchronous POST to /api/v1/authentication/refresh using the
+     * shared, no-auth [refreshClient] (so we don't recurse into ourselves or
+     * leak a new OkHttpClient/connection pool on every 401).
      *
      * Note: [MobileApiService.refreshToken] is a suspend function. We are
      * already inside [runBlocking] (called from [authenticate]), so we just
@@ -131,13 +137,6 @@ class TokenAuthenticator(
      */
     @Throws(IOException::class)
     private suspend fun performRefresh(refreshToken: String): RefreshTokenResponse {
-        val refreshClient =
-            okhttp3.OkHttpClient
-                .Builder()
-                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
-
         val refreshRetrofit =
             Retrofit
                 .Builder()
@@ -156,6 +155,20 @@ class TokenAuthenticator(
 
         return response.body()
             ?: throw IOException("Refresh response body is null")
+    }
+
+    companion object {
+        private fun defaultRefreshClient(): OkHttpClient =
+            OkHttpClient
+                .Builder()
+                .apply {
+                    CertificatePinningConfig.buildPinner()?.let { pinner ->
+                        certificatePinner(pinner)
+                    }
+                }.connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build()
     }
 
     private fun responseCount(response: Response): Int {
