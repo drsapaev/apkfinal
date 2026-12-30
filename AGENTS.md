@@ -57,7 +57,7 @@ WorkManager 2.9.1, Timber 5.0.1, JUnit 4 + Robolectric 4.14.1 + mockk + MockWebS
 ## Оставшийся техдолг (проверено по исходникам)
 
 - **Room schemas:** `version = 11`, в `Migrations.ALL` 7 миграций (`4→5` .. `10→11`), закоммичены `4.json`, `9.json`, `10.json`, `11.json`; исторические схемы `5.json`–`8.json` отсутствуют (исходные коммиты: v5 `35bad84`, v6 `bbdb4b1`, v7 `7542ee4`, v8 `b9c13a7`).
-- **Instrumentation / Hilt:** `hilt-android-testing` выровнен до `2.56.2` (`libs.hilt.android.testing`), подключён `kspAndroidTest` (`libs.hilt.compiler`) и добавлен smoke-тест `HiltInjectionSmokeTest`; `continue-on-error: true` на CI job `instrumentation` стоит снимать только после зелёного прогона эмулятора в CI.
+- **Instrumentation / Hilt:** `hilt-android-testing` выровнен до `2.56.2` (`libs.hilt.android.testing`), подключён `kspAndroidTest` (`libs.hilt.compiler`), добавлен `HiltInjectionSmokeTest`; после зелёных прогонов эмуляторов API 30 и 33 в CI `continue-on-error: true` снят с job `instrumentation`.
 - **detekt:** в `app/build.gradle.kts` стоит `ignoreFailures = true` и подключён `app/detekt-baseline.xml`; после проверки в CI можно переключить `ignoreFailures = false`.
 - **Hilt DI:** `ClinicDatabase.getDatabase(context)` удалён; создание SQLCipher БД вынесено в `AppModule.provideClinicDatabase` (исключение `SpreadOperator` в `config/detekt.yml` обновлено на `di/AppModule.kt`).
 - **Cert pinning и token refresh:** `ApiClient.refreshOkHttpClient` (shared, с `CertificatePinningConfig`) и `ClinicWebSocketClient` используют pinning; `TokenAuthenticator` вызывает `sessionRepository.onTokensRefreshed(...)`.

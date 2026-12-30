@@ -301,15 +301,6 @@ jobs:
   # Job 4: Instrumentation tests on emulator (API 30 + 33)
   # ─────────────────────────────────────────────────────────────
   instrumentation:
-    # Re-audit R-5: kept continue-on-error (Medium-6 audit fix). See AUDIT_2026-07-10.md for rationale. — instrumentation tests
-    # require Hilt codegen for androidTest (kspAndroidTest) + a properly
-    # configured HiltTestRunner. The current HiltTestRunner crashes with
-    # ClassNotFoundException because the test APK doesn't include the
-    # Hilt-generated test application. TODO: add @HiltAndroidTest classes
-    # with proper @TestInstallIn modules (Stage 10 test fund), then remove
-    # continue-on-error.
-    # Tracked as: cleanup/hilt-instrumentation-setup
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
