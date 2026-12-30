@@ -9,7 +9,7 @@
 #   - Kotlin 2.1.0 → KSP must be 2.1.0-1.0.29
 #   - Compose Compiler plugin 2.1.0 → matches Kotlin 2.1.0
 #   - Compose BOM 2025.04.00 → compatible with Kotlin 2.1.0
-#   - Hilt 2.51.1 → KSP processor, compatible with Kotlin 2.1.x
+#   - Hilt 2.56.2 → KSP processor, compatible with Kotlin 2.1.x
 agp = "8.13.0"
 coreKtx = "1.18.0"
 junit = "4.13.2"
@@ -135,6 +135,7 @@ roborazzi-junit-rule = { group = "io.github.takahirom.roborazzi", name = "robora
 
 # Stage 2.1: Hilt DI
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
+hilt-android-testing = { group = "com.google.dagger", name = "hilt-android-testing", version.ref = "hilt" }
 hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
 hilt-navigation-compose = { group = "androidx.hilt", name = "hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 hilt-work = { group = "androidx.hilt", name = "hilt-work", version.ref = "hiltWork" }

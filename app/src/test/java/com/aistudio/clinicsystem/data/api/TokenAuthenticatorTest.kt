@@ -218,4 +218,31 @@ class TokenAuthenticatorTest {
         verify(exactly = 0) { sessionManager.setTokens(any(), any()) }
         assertEquals(false, sessionInvalidatedCalled)
     }
+
+    @Test
+    fun `401 refresh invokes onTokensRefreshed callback when provided`() {
+        var refreshedPair: Pair<String, String>? = null
+        val customAuthenticator =
+            TokenAuthenticator(
+                sessionManager = sessionManager,
+                moshi = moshi,
+                baseUrlProvider = { mockWebServer.url("/").toString() },
+                onSessionInvalidated = { sessionInvalidatedCalled = true },
+                onTokensRefreshed = { access, refresh -> refreshedPair = access to refresh },
+            )
+        every { sessionManager.getToken() } returns "old-access-token"
+        every { sessionManager.getRefreshToken() } returns "valid-refresh-token"
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"access_token":"rotated-access","refresh_token":"rotated-refresh"}"""),
+        )
+
+        val result = customAuthenticator.authenticate(null, build401Response(testRequest))
+
+        assertNotNull(result)
+        assertEquals("Bearer rotated-access", result?.header("Authorization"))
+        assertEquals("rotated-access" to "rotated-refresh", refreshedPair)
+        verify(exactly = 0) { sessionManager.setTokens(any(), any()) }
+    }
 }

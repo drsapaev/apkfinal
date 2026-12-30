@@ -36,7 +36,13 @@ class ClinicWebSocketClient
         private val client =
             OkHttpClient
                 .Builder()
-                .pingInterval(30, java.util.concurrent.TimeUnit.SECONDS) // Heartbeat (Ping/Pong)
+                .apply {
+                    com.aistudio.clinicsystem.data.api.CertificatePinningConfig
+                        .buildPinner()
+                        ?.let { pinner ->
+                            certificatePinner(pinner)
+                        }
+                }.pingInterval(30, java.util.concurrent.TimeUnit.SECONDS) // Heartbeat (Ping/Pong)
                 .build()
         private var webSocket: WebSocket? = null
         private val scope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())

@@ -1,14 +1,8 @@
 # Detekt configuration for ClinicSystemMobile.
 #
-# Stage 0.2 / Medium-2 audit fix: no baseline file. The previous
-# `app/detekt-baseline.xml` (149 lines, 150 suppressed issues) has
-# been physically deleted — it was never connected to the detekt task
-# (no `baseline = file(...)` call in build.gradle.kts), but its
-# existence created confusion about which issues were suppressed.
-#
-# All previously suppressed smells are now either:
-#   (a) explicitly excluded below (Compose-related false positives), or
-#   (b) tracked as cleanup tickets — new code must not add new violations.
+# Re-audit R-5: `app/detekt-baseline.xml` is active in `app/build.gradle.kts`
+# to grandfather pre-existing violations during incremental cleanup. New code
+# must not introduce new violations.
 #
 # The previous baseline suppressed ~100 issues. Of those:
 #   - ~22 `FunctionNaming` false positives for `@Composable fun` → excluded below
@@ -211,11 +205,11 @@ performance:
     active: true
   SpreadOperator:
     active: true
-    # Spread operator is allowed in ClinicDatabase.Companion for Migrations.ALL
-    # — this is the idiomatic Room API. Also allowed in test files.
+    # Spread operator is allowed in AppModule.provideClinicDatabase for
+    # *Migrations.ALL — this is the idiomatic Room API. Also allowed in tests.
     excludes:
       - '**/test/**'
-      - '**/data/db/ClinicDatabase.kt'
+      - '**/di/AppModule.kt'
   UnnecessaryTemporaryInstantiation:
     active: true
 

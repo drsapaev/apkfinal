@@ -66,17 +66,17 @@ class ReleaseTree : Timber.Tree() {
      * broad — better to over-redact than to leak.
      *
      * Redacted:
-     *   - Phone numbers: `+7XXXXXXXXXX`, `+X (XXX) XXX-XX-XX`
+     *   - Phone numbers: `+7XXXXXXXXXX`, `+998XXXXXXXXX`
      *   - JWT tokens: `eyJ...` (Base64-encoded JWT prefix)
      *   - Authorization headers: `Bearer ...`
      *   - JSON fields named `patient_phone`, `diagnosis`, `prescription`,
      *     `recommendations`, `access_token`, `refresh_token`
      *   - Long hex strings (potential tokens / IDs)
      */
-    private fun redactPhi(input: String): String {
+    internal fun redactPhi(input: String): String {
         var s = input
 
-        // Phone numbers: +7 followed by 10 digits, with optional formatting
+        // Phone numbers: +7 (RU, 10 digits) or +998 (UZ, 9 digits)
         s = s.replace(PHONE_REGEX.toRegex(), "[PHONE]")
 
         // JWT tokens (Base64-encoded header starts with eyJ...)
@@ -97,8 +97,8 @@ class ReleaseTree : Timber.Tree() {
     companion object {
         private const val TAG = "ClinicRelease"
 
-        // Phone: +7 followed by 10 digits (Russian mobile format)
-        private const val PHONE_REGEX = "\\+7\\d{10}"
+        // Phone: +7 followed by 10 digits (RU) or +998 followed by 9 digits (UZ)
+        private const val PHONE_REGEX = "\\+(?:7\\d{10}|998\\d{9})"
 
         // JWT: eyJ followed by Base64 characters (JWT header always starts with eyJ)
         private const val JWT_REGEX = "eyJ[A-Za-z0-9_=-]{10,}\\.[A-Za-z0-9_=-]{10,}\\.[A-Za-z0-9_=-]{10,}"

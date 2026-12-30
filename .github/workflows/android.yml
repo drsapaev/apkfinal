@@ -57,9 +57,9 @@ jobs:
         run: ./gradlew ktlintCheck --max-workers=2
 
       - name: Run detekt
-        # Stage 13: hardened — detekt now blocks CI. God Screen violations
-        # (StaffScreen, PatientScreen) still exist but are tracked for
-        # incremental cleanup. If new violations are introduced, CI fails.
+        # Note: app/build.gradle.kts currently sets ignoreFailures = true and
+        # uses app/detekt-baseline.xml while pre-existing violations are cleaned
+        # up. Review uploaded detekt reports for any new violations.
         run: ./gradlew detekt --max-workers=2
 
       - name: Upload detekt reports
@@ -301,15 +301,6 @@ jobs:
   # Job 4: Instrumentation tests on emulator (API 30 + 33)
   # ─────────────────────────────────────────────────────────────
   instrumentation:
-    # Re-audit R-5: kept continue-on-error (Medium-6 audit fix). See AUDIT_2026-07-10.md for rationale. — instrumentation tests
-    # require Hilt codegen for androidTest (kspAndroidTest) + a properly
-    # configured HiltTestRunner. The current HiltTestRunner crashes with
-    # ClassNotFoundException because the test APK doesn't include the
-    # Hilt-generated test application. TODO: add @HiltAndroidTest classes
-    # with proper @TestInstallIn modules (Stage 10 test fund), then remove
-    # continue-on-error.
-    # Tracked as: cleanup/hilt-instrumentation-setup
-    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:

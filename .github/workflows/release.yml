@@ -85,10 +85,25 @@ jobs:
       - name: Run detekt
         run: ./gradlew detekt --max-workers=2
 
+      - name: Create Robolectric temp directories
+        run: mkdir -p /tmp/robolectric-tmp
+
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --max-workers=2
+        run: ./gradlew testDebugUnitTest --max-workers=4 -Pclinic.unitTestCoverage=false -Pclinic.maxTestForks=2
         env:
           JAVA_TOOL_OPTIONS: "-Xmx2g -XX:MaxMetaspaceSize=512m"
+          ROBOLECTRIC_SDK_DOWNLOAD_TIMEOUT: "600"
+
+      - name: Decode release keystore
+        # secrets.KEYSTORE_PATH stores the base64-encoded .jks keystore, while
+        # app/build.gradle.kts expects KEYSTORE_PATH to be a filesystem path.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_PATH }}
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "${{ github.workspace }}/release.jks"
+          test -s "${{ github.workspace }}/release.jks"
+          echo "KEYSTORE_PATH=${{ github.workspace }}/release.jks" >> "$GITHUB_ENV"
 
       - name: Assemble release APK
         # P0-4 audit fix: pass clinic.baseUrl/wsUrl/certPin1/certPin2 via
@@ -102,7 +117,6 @@ jobs:
             -Pclinic.certPin1='${{ secrets.CLINIC_CERT_PIN_1 }}' \
             -Pclinic.certPin2='${{ secrets.CLINIC_CERT_PIN_2 }}'
         env:
-          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
@@ -135,9 +149,12 @@ jobs:
             -Pclinic.certPin1='${{ secrets.CLINIC_CERT_PIN_1 }}' \
             -Pclinic.certPin2='${{ secrets.CLINIC_CERT_PIN_2 }}'
         env:
-          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f "${{ github.workspace }}/release.jks"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
