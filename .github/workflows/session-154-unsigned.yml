@@ -1,0 +1,158 @@
+name: Session 154 isolated unsigned unit test
+
+on:
+  push:
+    branches:
+      - codex/session-154-unsigned-5af0639a
+
+permissions:
+  contents: read
+
+concurrency:
+  group: session-154-unsigned
+  cancel-in-progress: false
+
+jobs:
+  test-only:
+    if: github.repository == 'drsapaev/apkfinal' && github.event_name == 'push' && github.ref == 'refs/heads/codex/session-154-unsigned-5af0639a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact single-purpose branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify parent, allowed paths, and test blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=5af0639a3a432c3b8a39632b70611f8caf79f649
+          expected_tree=22eab267dc12c24ebddac76f398080f35038a198
+          test_path=app/src/test/java/com/aistudio/clinicsystem/data/session/SessionRestoreOwnershipTest.kt
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = "$expected_tree"
+          test "$(git hash-object "$test_path")" = 6ac1c87bd5883c5f6a069f74cfb76d10911e4ea1
+          diff -u <(printf '%s\n' .github/workflows/session-154-unsigned.yml "$test_path" | sort) \
+                  <(git diff --name-only "$base" HEAD | sort)
+          test -z "$(git status --porcelain)"
+          test ! -e .env
+          test ! -e local.properties
+          printf 'base=%s head=%s tree=%s\n' "$base" "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})"
+
+      - name: Prepare verified public JVM tools in runner scratch
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/session-154"
+          mkdir -p "$scratch/robolectric-tmp" "$scratch/robolectric-jars" \
+            "$scratch/gradle-home" "$scratch/android-user-home"
+          test -x "${JAVA_HOME_17_X64:?JDK 17 not available}/bin/java"
+          test -f "${ANDROID_HOME:?Android SDK not available}/platforms/android-36/android.jar"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          curl --fail --show-error --silent --location --proto '=https' \
+            --max-time 180 --output "$scratch/gradle.zip" \
+            https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
+          printf '%s  %s\n' b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06 "$scratch/gradle.zip" | sha256sum -c -
+          unzip -q "$scratch/gradle.zip" -d "$scratch"
+          for spec in '13-robolectric-9030017-i7 c2ea93742dee42d01478927baa3ecfd4f84ee6cc' \
+                      '15-robolectric-12650502-i7 4a72756411af462a4ca89b355b0834799dc8258e'; do
+            read -r version digest <<< "$spec"
+            jar="android-all-instrumented-$version.jar"
+            curl --fail --show-error --silent --location --proto '=https' \
+              --max-time 180 --output "$scratch/robolectric-jars/$jar.part" \
+              "https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$version/$jar"
+            printf '%s  %s\n' "$digest" "$scratch/robolectric-jars/$jar.part" | sha1sum -c -
+            mv "$scratch/robolectric-jars/$jar.part" "$scratch/robolectric-jars/$jar"
+          done
+
+      - name: Test only four session restore ownership scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/session-154"
+          unset STORE_PASSWORD KEY_PASSWORD KEYSTORE_PATH KEY_ALIAS
+          unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS GRADLE_OPTS
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export GRADLE_USER_HOME="$scratch/gradle-home"
+          export ANDROID_USER_HOME="$scratch/android-user-home"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          cat > "$scratch/test-only.init.gradle" <<'GRADLE'
+          import org.gradle.api.tasks.testing.Test
+          def scratch = new File(System.getProperty("apk154.scratch", ""))
+          def testTemp = new File(scratch, "robolectric-tmp")
+          def sdkJars = new File(scratch, "robolectric-jars")
+          if (!testTemp.isDirectory() || !sdkJars.isDirectory()) {
+              throw new GradleException("Required test scratch directories absent")
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.project(":app").tasks.named("testDebugUnitTest", Test).configure {
+                  systemProperty("java.io.tmpdir", testTemp.absolutePath)
+                  systemProperty("robolectric.offline", "true")
+                  systemProperty("robolectric.dependency.dir", sdkJars.absolutePath)
+                  systemProperty("robolectric.usePreinstrumentedJars", "true")
+                  maxParallelForks = 1
+                  filter.includeTestsMatching("com.aistudio.clinicsystem.data.session.SessionRestoreOwnershipTest")
+                  filter.failOnNoMatchingTests = true
+              }
+          }
+          gradle.taskGraph.whenReady { graph ->
+              def forbidden = graph.allTasks.findAll { task ->
+                  task.name.toLowerCase(java.util.Locale.ROOT).contains("release") ||
+                      task.name ==~ /(?i)(assemble|sign|validateSigning|install|connected|device|exportApk).*/ ||
+                      ((task.name ==~ /(?i)bundle.*/) &&
+                          !(task.name in ["bundleDebugClassesToRuntimeJar", "bundleDebugClassesToCompileJar"])) ||
+                      task.name ==~ /(?i)package(debug|release)/ ||
+                      (task instanceof Test && task.path != ":app:testDebugUnitTest")
+              }
+              if (!forbidden.isEmpty()) {
+                  throw new GradleException("Outside unit-test graph: " + forbidden.collect { it.path })
+              }
+              def test = graph.allTasks.find { it.path == ":app:testDebugUnitTest" }
+              if (!(test instanceof Test) ||
+                  test.systemProperties["robolectric.offline"] != "true" ||
+                  test.systemProperties["robolectric.dependency.dir"] != sdkJars.absolutePath ||
+                  test.systemProperties["java.io.tmpdir"] != testTemp.absolutePath ||
+                  test.maxParallelForks != 1) {
+                  throw new GradleException("Required isolated test configuration not retained")
+              }
+          }
+          GRADLE
+          gradle="$scratch/gradle-9.3.1/bin/gradle"
+          args=(
+            --no-daemon --no-configuration-cache --no-build-cache --no-scan --max-workers=2
+            --gradle-user-home "$GRADLE_USER_HOME" --init-script "$scratch/test-only.init.gradle"
+            "-Dapk154.scratch=$scratch" -Pclinic.unitTestCoverage=false -Pclinic.maxTestForks=1
+            -Pclinic.debugBaseUrl=https://synthetic.invalid/ -Pclinic.debugWsUrl=wss://synthetic.invalid/ws/queue
+            :app:testDebugUnitTest --tests com.aistudio.clinicsystem.data.session.SessionRestoreOwnershipTest
+          )
+          # Fresh hosted cache may require public Maven/Google/Gradle plugin
+          # dependencies. The Robolectric runtime itself uses only verified jars.
+          "$gradle" "${args[@]}" --dry-run
+          "$gradle" "${args[@]}"
+
+      - name: Report exactly the selected unit test result
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          p = Path("app/build/test-results/testDebugUnitTest/TEST-com.aistudio.clinicsystem.data.session.SessionRestoreOwnershipTest.xml")
+          if not p.is_file():
+              print("No JUnit XML: preflight/compile/toolchain failure, no RED or GREEN established.")
+              raise SystemExit(1)
+          root = ET.parse(p).getroot()
+          cases = root.findall("testcase")
+          print("JUnit tests:", root.attrib.get("tests"), "failures:", root.attrib.get("failures"),
+                "errors:", root.attrib.get("errors"), "skipped:", root.attrib.get("skipped"))
+          for case in cases:
+              status = "FAIL" if case.find("failure") is not None or case.find("error") is not None else (
+                  "SKIP" if case.find("skipped") is not None else "PASS"
+              )
+              print(status, case.attrib.get("name", ""))
+          if len(cases) != 4 or any(c.find("skipped") is not None for c in cases):
+              raise SystemExit("Expected exactly four executed tests")
+          PY
