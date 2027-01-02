@@ -8,6 +8,7 @@ import com.aistudio.clinicsystem.data.api.UserDto
 import com.aistudio.clinicsystem.data.db.ClinicDatabase
 import com.aistudio.clinicsystem.data.db.UserEntity
 import com.aistudio.clinicsystem.data.session.SessionRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -279,14 +280,34 @@ class AuthRepository(
      * If we get here with a 401, refresh already failed — clear session.
      */
     override suspend fun verifyCurrentSession(): Result<UserDto> =
+        verifyCurrentSession(clearOnRejected = true, isCurrent = { true })
+
+    /**
+     * Startup restore reports rejection to its session owner, which applies
+     * invalidation only while that restore still owns the current session.
+     * Explicit profile verification retains its existing behavior.
+     */
+    internal suspend fun verifyRestoredSession(isCurrent: () -> Boolean): Result<UserDto> =
+        verifyCurrentSession(clearOnRejected = false, isCurrent = isCurrent)
+
+    private suspend fun verifyCurrentSession(
+        clearOnRejected: Boolean,
+        isCurrent: () -> Boolean,
+    ): Result<UserDto> =
         withContext(Dispatchers.IO) {
             try {
+                if (!isCurrent()) {
+                    return@withContext Result.failure(CancellationException("Obsolete session restore"))
+                }
                 val token = sessionRepository.accessToken
                 if (token.isNullOrBlank()) {
                     return@withContext Result.failure(Exception("Сессия отсутствует"))
                 }
 
                 val response = mobileApiService.getProfile()
+                if (!isCurrent()) {
+                    return@withContext Result.failure(CancellationException("Obsolete session restore"))
+                }
                 if (response.isSuccessful && response.body() != null) {
                     val userProfile = response.body()!!
 
@@ -300,6 +321,9 @@ class AuthRepository(
                             telegramChatId = userProfile.telegramChatId,
                         )
                     val existing = userDao.getUserByPhone(cachedUser.phone)
+                    if (!isCurrent()) {
+                        return@withContext Result.failure(CancellationException("Obsolete session restore"))
+                    }
                     if (existing == null) {
                         userDao.insertUser(cachedUser)
                     } else {
@@ -320,7 +344,7 @@ class AuthRepository(
                     )
                 } else {
                     // TokenAuthenticator already tried to refresh and failed — give up.
-                    sessionRepository.clearSession()
+                    if (clearOnRejected) sessionRepository.clearSession()
                     Result.failure(Exception("Срок действия сессии истек"))
                 }
             } catch (e: Exception) {

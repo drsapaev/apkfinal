@@ -44,8 +44,8 @@ import javax.inject.Singleton
  *    lifecycle. This fixes M-5 (ApiClient.onUnauthorized capturing a dead
  *    viewModelScope).
  *
- * Thread safety: [MutableStateFlow] is thread-safe; all mutations go
- * through [_sessionState.value = ...] or [_sessionState.update { ... }].
+ * Thread safety: the repository monitor serializes session transitions
+ * and restore ownership checks with their state/token commits.
  */
 @Singleton
 class SessionRepository
@@ -66,6 +66,14 @@ class SessionRepository
 
         private val _sessionState = MutableStateFlow<SessionState>(SessionState.Loading)
         val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()
+
+        // Guarded by this repository's monitor, together with session state
+        // and token-storage transitions. Not a credential or account ID.
+        private var activeRestore: Any? = null
+
+        @Synchronized
+        private fun ownsRestore(attempt: Any): Boolean =
+            activeRestore === attempt && _sessionState.value is SessionState.Authenticated
 
         /**
          * Dynamic token provider for OkHttp AuthInterceptor.
@@ -102,12 +110,18 @@ class SessionRepository
          * This MUST be called from Application.onCreate, NOT from a ViewModel.
          * Closes PERF-1 (no synchronous network call in ClinicViewModel.init).
          */
+        @Synchronized
         fun restoreSession(authRepository: com.aistudio.clinicsystem.data.repository.AuthRepository) {
+            // Startup restore is only admitted while no newer session exists.
+            if (_sessionState.value !is SessionState.Loading) return
             if (!sessionManager.isLoggedIn()) {
+                activeRestore = null
                 _sessionState.value = SessionState.Unauthenticated
                 return
             }
 
+            val attempt = Any()
+            activeRestore = attempt
             val cachedPhone = sessionManager.getPhone()
             val accessToken = sessionManager.getToken() ?: ""
             val refreshToken = sessionManager.getRefreshToken() ?: ""
@@ -115,50 +129,67 @@ class SessionRepository
             // Async restore + verify — avoid blocking Application.onCreate() with Room I/O.
             // Network errors do NOT log the user out (offline-first).
             scope.launch {
-                val cachedUser: UserEntity? =
-                    try {
-                        cachedPhone?.let { database.userDao().getUserByPhone(it) }
-                    } catch (e: Exception) {
-                        Timber.e(e, "Failed to load cached user during session restore")
-                        null
-                    }
-                if (_sessionState.value is SessionState.Loading) {
-                    _sessionState.value =
-                        SessionState.Authenticated(
-                            user = cachedUser,
-                            accessToken = accessToken,
-                            refreshToken = refreshToken,
-                        )
-                }
-
                 try {
-                    val result = authRepository.verifyCurrentSession()
-                    result
-                        .onSuccess { userDto ->
-                            val updated = database.userDao().getUserByPhone(userDto.phone)
-                            val current = _sessionState.value
-                            if (current is SessionState.Loading || current is SessionState.Authenticated) {
+                    val cachedUser: UserEntity? =
+                        try {
+                            cachedPhone?.let { database.userDao().getUserByPhone(it) }
+                        } catch (e: Exception) {
+                            Timber.e(e, "Failed to load cached user during session restore")
+                            null
+                        }
+                    val admitted =
+                        synchronized(this@SessionRepository) {
+                            if (activeRestore !== attempt || _sessionState.value !is SessionState.Loading) {
+                                false
+                            } else {
                                 _sessionState.value =
                                     SessionState.Authenticated(
-                                        user = updated,
-                                        accessToken = sessionManager.getToken() ?: accessToken,
-                                        refreshToken = sessionManager.getRefreshToken() ?: refreshToken,
+                                        user = cachedUser,
+                                        accessToken = accessToken,
+                                        refreshToken = refreshToken,
                                     )
+                                true
+                            }
+                        }
+                    if (!admitted || !ownsRestore(attempt)) return@launch
+
+                    // The restore caller alone may invalidate its own session.
+                    val result = authRepository.verifyRestoredSession { ownsRestore(attempt) }
+                    result
+                        .onSuccess { userDto ->
+                            if (!ownsRestore(attempt)) return@onSuccess
+                            val updated = database.userDao().getUserByPhone(userDto.phone)
+                            synchronized(this@SessionRepository) {
+                                val current = _sessionState.value
+                                if (activeRestore === attempt && current is SessionState.Authenticated) {
+                                    _sessionState.value =
+                                        current.copy(
+                                            user = updated,
+                                            accessToken = sessionManager.getToken() ?: current.accessToken,
+                                            refreshToken = sessionManager.getRefreshToken() ?: current.refreshToken,
+                                        )
+                                }
                             }
                         }.onFailure { error ->
-                            val isNetworkError = error is java.io.IOException
-                            if (isNetworkError) {
-                                // Keep the cached session — offline-first
-                                Timber.i("Network error during session verify; keeping cached session")
-                            } else {
-                                // Token definitively rejected by server
-                                Timber.w("Session rejected by server: ${error.localizedMessage}")
-                                invalidate()
+                            synchronized(this@SessionRepository) {
+                                if (activeRestore === attempt && _sessionState.value is SessionState.Authenticated) {
+                                    if (error is java.io.IOException) {
+                                        // Keep the cached session — offline-first.
+                                        Timber.i("Network error during session verify; keeping cached session")
+                                    } else {
+                                        Timber.w("Session rejected by server during restore")
+                                        invalidate()
+                                    }
+                                }
                             }
                         }
                 } catch (e: Exception) {
                     Timber.e("Session restore failed", e)
-                    // Keep cached session on any unexpected error — don't log user out
+                    // Keep cached session on any unexpected error — don't log user out.
+                } finally {
+                    synchronized(this@SessionRepository) {
+                        if (activeRestore === attempt) activeRestore = null
+                    }
                 }
             }
         }
@@ -167,11 +198,13 @@ class SessionRepository
          * Called after successful login (no 2FA required).
          * Stores tokens, fetches user profile, transitions to Authenticated.
          */
+        @Synchronized
         fun onLoginSuccess(
             accessToken: String,
             refreshToken: String,
             user: UserEntity,
         ) {
+            activeRestore = null
             sessionManager.setTokens(accessToken, refreshToken)
             sessionManager.saveSession(accessToken, user.phone, user.role)
             _sessionState.value =
@@ -186,10 +219,12 @@ class SessionRepository
          * Called when the backend returns a 2FA challenge after login.
          * Stores the challenge token; transitions to RequiresTwoFactor.
          */
+        @Synchronized
         fun onTwoFAChallenge(
             challengeToken: String,
             phone: String,
         ) {
+            activeRestore = null
             _sessionState.value =
                 SessionState.RequiresTwoFactor(
                     challengeToken = challengeToken,
@@ -214,6 +249,7 @@ class SessionRepository
          * Updates tokens WITHOUT changing the cached user — the user is
          * still valid; only the access token was rotated.
          */
+        @Synchronized
         fun onTokensRefreshed(
             newAccessToken: String,
             newRefreshToken: String,
@@ -234,12 +270,14 @@ class SessionRepository
          * Called after profile is re-fetched (e.g. after biometric login, or
          * after profile update). Updates the cached user.
          */
+        @Synchronized
         fun onProfileLoaded(user: UserEntity) {
             val current = _sessionState.value
             if (current is SessionState.Authenticated) {
                 _sessionState.value = current.copy(user = user)
             } else {
-                // First profile load after token-only restore
+                // First profile load outside an authenticated state.
+                activeRestore = null
                 _sessionState.value =
                     SessionState.Authenticated(
                         user = user,
@@ -256,7 +294,9 @@ class SessionRepository
          * The UI observes this and shows a "Your session has expired" dialog
          * before transitioning to Unauthenticated (via [acknowledgeSessionExpired]).
          */
+        @Synchronized
         fun invalidate() {
+            activeRestore = null
             sessionManager.clearSession()
             _sessionState.value = SessionState.SessionExpired
         }
@@ -266,6 +306,7 @@ class SessionRepository
          * and acknowledged. Transitions to Unauthenticated so the UI routes
          * to AuthScreen.
          */
+        @Synchronized
         fun acknowledgeSessionExpired() {
             if (_sessionState.value is SessionState.SessionExpired) {
                 _sessionState.value = SessionState.Unauthenticated
@@ -277,7 +318,9 @@ class SessionRepository
          * Unauthenticated (NOT SessionExpired — the user chose to log out,
          * so no "session expired" dialog).
          */
+        @Synchronized
         fun clearSession() {
+            activeRestore = null
             sessionManager.clearSession()
             _sessionState.value = SessionState.Unauthenticated
         }
