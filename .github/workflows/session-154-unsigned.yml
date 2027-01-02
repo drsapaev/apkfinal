@@ -21,7 +21,7 @@ jobs:
       - name: Checkout exact single-purpose branch
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify parent, allowed paths, and test blob
@@ -31,7 +31,8 @@ jobs:
           base=5af0639a3a432c3b8a39632b70611f8caf79f649
           expected_tree=22eab267dc12c24ebddac76f398080f35038a198
           test_path=app/src/test/java/com/aistudio/clinicsystem/data/session/SessionRestoreOwnershipTest.kt
-          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD^)" = "ced06e5cf105ffae4702424ba8bbac8382c6ff3f"
+          test "$(git rev-parse HEAD^^)" = "$base"
           test "$(git rev-parse "$base^{tree}")" = "$expected_tree"
           test "$(git hash-object "$test_path")" = 6ac1c87bd5883c5f6a069f74cfb76d10911e4ea1
           diff -u <(printf '%s\n' .github/workflows/session-154-unsigned.yml "$test_path" | sort) \
@@ -114,9 +115,9 @@ jobs:
               if (!(test instanceof Test) ||
                   test.systemProperties["robolectric.offline"] != "true" ||
                   test.systemProperties["robolectric.dependency.dir"] != sdkJars.absolutePath ||
-                  test.systemProperties["java.io.tmpdir"] != testTemp.absolutePath ||
+                  !test.allJvmArgs.contains("-Djava.io.tmpdir=" + testTemp.absolutePath) ||
                   test.maxParallelForks != 1) {
-                  throw new GradleException("Required isolated test configuration not retained")
+                  throw new GradleException("Required isolated test configuration not retained: offline=" + test.systemProperties["robolectric.offline"] + " dirOk=" + (test.systemProperties["robolectric.dependency.dir"] == sdkJars.absolutePath) + " tmpOk=" + test.allJvmArgs.contains("-Djava.io.tmpdir=" + testTemp.absolutePath) + " forks=" + test.maxParallelForks)
               }
           }
           GRADLE
